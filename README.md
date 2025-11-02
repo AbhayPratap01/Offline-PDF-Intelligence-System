@@ -103,3 +103,4 @@ npm run dev
 ## Project Motivation
 
 This project was built to explore Retrieval-Augmented Generation (RAG) systems and create a privacy-focused document intelligence platform capable of working without external cloud-based AI dependencies. The goal was to combine semantic search, scalable backend engineering, and real-time query handling into a practical AI-powered application.
+
