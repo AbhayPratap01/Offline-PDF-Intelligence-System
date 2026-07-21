@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react';
 import { Upload, FileText, Image, Music, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 export interface UploadedFile {
   id: string;
@@ -8,6 +12,7 @@ export interface UploadedFile {
   type: string;
   size: number;
   uploadProgress: number;
+  textContent?: string;
 }
 
 interface FileUploadZoneProps {
@@ -18,6 +23,7 @@ interface FileUploadZoneProps {
 
 export const FileUploadZone = ({ onFilesUploaded, uploadedFiles, onRemoveFile }: FileUploadZoneProps) => {
   const [isDragging, setIsDragging] = useState(false);
+  const [trackedFiles, setTrackedFiles] = useState<Map<string, UploadedFile>>(new Map());
 
   const getFileIcon = (type: string) => {
     if (type.includes('pdf') || type.includes('doc') || type.includes('text')) {
@@ -32,29 +38,110 @@ export const FileUploadZone = ({ onFilesUploaded, uploadedFiles, onRemoveFile }:
     return <FileText className="w-6 h-6" />;
   };
 
+  const extractTextContent = async (file: File): Promise<string> => {
+    const loweredName = file.name.toLowerCase();
+
+    if (file.type.includes('pdf') || loweredName.endsWith('.pdf')) {
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        let combinedText = '';
+
+        for (let pageIndex = 1; pageIndex <= pdf.numPages; pageIndex += 1) {
+          const page = await pdf.getPage(pageIndex);
+          const textContent = await page.getTextContent();
+          const pageText = textContent.items
+            .map((item: any) => ('str' in item ? item.str : ''))
+            .filter(Boolean)
+            .join(' ');
+          combinedText += `${pageText}\n`;
+        }
+
+        return combinedText.trim();
+      } catch (error) {
+        console.error('Failed to parse PDF:', error);
+        return '';
+      }
+    }
+
+    if (file.type.includes('text') || loweredName.endsWith('.txt') || loweredName.endsWith('.md') || loweredName.endsWith('.json') || loweredName.endsWith('.csv')) {
+      try {
+        return await file.text();
+      } catch (error) {
+        console.error('Failed to read text file:', error);
+        return '';
+      }
+    }
+
+    return '';
+  };
+
   const simulateUpload = (files: File[]) => {
-    const newFiles: UploadedFile[] = files.map(file => ({
-      id: Math.random().toString(36).substr(2, 9),
+    const newFiles: UploadedFile[] = files.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       name: file.name,
       type: file.type,
       size: file.size,
       uploadProgress: 0,
+      textContent: '',
     }));
 
-    // Simulate progressive upload
-    newFiles.forEach((file, index) => {
+    const newMap = new Map(trackedFiles);
+    newFiles.forEach((f) => newMap.set(f.id, f));
+    setTrackedFiles(newMap);
+
+    const updatedList = Array.from(newMap.values());
+    onFilesUploaded(updatedList);
+
+    newFiles.forEach((uploadedFile, index) => {
+      const sourceFile = files[index];
       let progress = 0;
-      const interval = setInterval(() => {
-        progress += Math.random() * 30;
+
+      const progressInterval = setInterval(() => {
+        progress += 25;
+        if (progress > 100) progress = 100;
+
+        setTrackedFiles((prev) => {
+          const updated = new Map(prev);
+          const file = updated.get(uploadedFile.id);
+          if (file) {
+            updated.set(uploadedFile.id, { ...file, uploadProgress: progress });
+          }
+          onFilesUploaded(Array.from(updated.values()));
+          return updated;
+        });
+
         if (progress >= 100) {
-          progress = 100;
-          clearInterval(interval);
+          clearInterval(progressInterval);
         }
-        
-        onFilesUploaded(newFiles.map((f, i) => 
-          i === index ? { ...f, uploadProgress: Math.min(progress, 100) } : f
-        ));
-      }, 200);
+      }, 100);
+
+      extractTextContent(sourceFile)
+        .then((textContent) => {
+          clearInterval(progressInterval);
+          setTrackedFiles((prev) => {
+            const updated = new Map(prev);
+            const file = updated.get(uploadedFile.id);
+            if (file) {
+              updated.set(uploadedFile.id, { ...file, uploadProgress: 100, textContent });
+            }
+            onFilesUploaded(Array.from(updated.values()));
+            return updated;
+          });
+        })
+        .catch((error) => {
+          console.error('Upload error:', error);
+          clearInterval(progressInterval);
+          setTrackedFiles((prev) => {
+            const updated = new Map(prev);
+            const file = updated.get(uploadedFile.id);
+            if (file) {
+              updated.set(uploadedFile.id, { ...file, uploadProgress: 100, textContent: '' });
+            }
+            onFilesUploaded(Array.from(updated.values()));
+            return updated;
+          });
+        });
     });
   };
 

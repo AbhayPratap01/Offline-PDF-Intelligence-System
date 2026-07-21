@@ -8,6 +8,36 @@ import { Card } from '@/components/ui/card';
 import { FileText, Upload, MessageSquare, FolderOpen, Bot } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
+const normalizeText = (text: string) =>
+  text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).join(' ');
+
+const findBestSnippet = (query: string, content: string) => {
+  if (!content?.trim()) return undefined;
+
+  const keywords = normalizeText(query)
+    .split(' ')
+    .filter((word) => word.length > 2);
+
+  if (keywords.length === 0) return undefined;
+
+  const sentences = content
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
+  const scoredSentences = sentences
+    .map((sentence) => {
+      const normalizedSentence = normalizeText(sentence);
+      const sentenceWords = new Set(normalizedSentence.split(' '));
+      const overlap = keywords.filter((word) => sentenceWords.has(word)).length;
+      return { sentence, score: overlap / keywords.length };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return scoredSentences[0]?.sentence;
+};
+
 const Index = () => {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -15,9 +45,18 @@ const Index = () => {
 
   const handleFilesUploaded = (newFiles: UploadedFile[]) => {
     setUploadedFiles((prev) => {
-      const existingIds = new Set(prev.map(f => f.id));
-      const uniqueNewFiles = newFiles.filter(f => !existingIds.has(f.id));
-      return [...prev, ...uniqueNewFiles];
+      const mergedFiles = [...prev];
+
+      newFiles.forEach((file) => {
+        const existingIndex = mergedFiles.findIndex((item) => item.id === file.id);
+        if (existingIndex >= 0) {
+          mergedFiles[existingIndex] = { ...mergedFiles[existingIndex], ...file };
+        } else {
+          mergedFiles.push(file);
+        }
+      });
+
+      return mergedFiles;
     });
   };
 
@@ -25,36 +64,50 @@ const Index = () => {
     setUploadedFiles((prev) => prev.filter(f => f.id !== id));
   };
 
-  const generateMockRAGResponse = (query: string, files: UploadedFile[]) => {
+  const generateDocumentAnswer = (query: string, files: UploadedFile[]) => {
     if (files.length === 0) {
       return {
-        answer: "I don't have any documents to search through yet. Please upload some files first!",
+        answer: "Upload a PDF or text file first, then ask your question again.",
         ragResult: undefined,
       };
     }
 
-    const randomFile = files[Math.floor(Math.random() * files.length)];
-    const mockSnippets = [
-      "This document contains relevant information about the topic...",
-      "According to the file, the key points include...",
-      "The document discusses several aspects of this subject...",
-      "Based on the content, we can see that...",
-      "The file provides detailed information regarding...",
-    ];
+    const matches = files
+      .map((file) => {
+        const snippet = findBestSnippet(query, file.textContent || '');
+        if (!snippet) return undefined;
 
-    const mockAnswers = [
-      `Based on my analysis of your documents, ${query.toLowerCase().includes('what') ? 'the answer is' : 'I found that'} this information is relevant to your query.`,
-      `I searched through your uploaded files and found that ${randomFile.name} contains the most relevant information about this topic.`,
-      `According to the documents you've uploaded, particularly in ${randomFile.name}, there are several key points worth noting.`,
-      `My search through your files indicates that this is addressed in ${randomFile.name}.`,
-    ];
+        const queryWords = normalizeText(query)
+          .split(' ')
+          .filter((word) => word.length > 2);
+        const snippetWords = new Set(normalizeText(snippet).split(' '));
+        const overlap = queryWords.filter((word) => snippetWords.has(word)).length;
+        const score = overlap / Math.max(queryWords.length, 1);
+
+        return { file, snippet, score };
+      })
+      .filter((match): match is { file: UploadedFile; snippet: string; score: number } => Boolean(match))
+      .sort((a, b) => b.score - a.score);
+
+    const bestMatch = matches[0];
+
+    if (!bestMatch) {
+      return {
+        answer: "I couldn't find a strong match in the uploaded documents. Please try rephrasing your question or upload a clearer file.",
+        ragResult: undefined,
+      };
+    }
+
+    const trimmedSnippet = bestMatch.snippet.length > 220
+      ? `${bestMatch.snippet.slice(0, 220)}...`
+      : bestMatch.snippet;
 
     return {
-      answer: mockAnswers[Math.floor(Math.random() * mockAnswers.length)],
+      answer: `According to ${bestMatch.file.name}, ${trimmedSnippet}`,
       ragResult: {
-        snippet: mockSnippets[Math.floor(Math.random() * mockSnippets.length)],
-        fileName: randomFile.name,
-        score: 0.75 + Math.random() * 0.24, // Random score between 0.75 and 0.99
+        snippet: trimmedSnippet,
+        fileName: bestMatch.file.name,
+        score: Math.min(0.99, 0.7 + bestMatch.score * 0.25),
       },
     };
   };
@@ -70,10 +123,9 @@ const Index = () => {
     setMessages((prev) => [...prev, userMessage]);
     setIsProcessing(true);
 
-    // Simulate processing delay
-    setTimeout(() => {
-      const { answer, ragResult } = generateMockRAGResponse(content, uploadedFiles);
-      
+    window.setTimeout(() => {
+      const { answer, ragResult } = generateDocumentAnswer(content, uploadedFiles);
+
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
@@ -84,7 +136,7 @@ const Index = () => {
 
       setMessages((prev) => [...prev, assistantMessage]);
       setIsProcessing(false);
-    }, 1000 + Math.random() * 1000);
+    }, 400);
   };
 
   return (
@@ -227,7 +279,7 @@ const Index = () => {
           {/* Info Footer */}
           <div className="mt-8 text-center">
             <p className="text-xs text-muted-foreground">
-              This is a simulated RAG system. All responses are generated locally without external API calls.
+              Answers are generated from the text inside your uploaded documents for faster, more relevant responses.
             </p>
           </div>
         </div>
