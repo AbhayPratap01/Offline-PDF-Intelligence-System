@@ -7,36 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card } from '@/components/ui/card';
 import { FileText, Upload, MessageSquare, FolderOpen, Bot } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-
-const normalizeText = (text: string) =>
-  text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).join(' ');
-
-const findBestSnippet = (query: string, content: string) => {
-  if (!content?.trim()) return undefined;
-
-  const keywords = normalizeText(query)
-    .split(' ')
-    .filter((word) => word.length > 2);
-
-  if (keywords.length === 0) return undefined;
-
-  const sentences = content
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-
-  const scoredSentences = sentences
-    .map((sentence) => {
-      const normalizedSentence = normalizeText(sentence);
-      const sentenceWords = new Set(normalizedSentence.split(' '));
-      const overlap = keywords.filter((word) => sentenceWords.has(word)).length;
-      return { sentence, score: overlap / keywords.length };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score);
-
-  return scoredSentences[0]?.sentence;
-};
+import { search } from '@/lib/retrieval';
 
 const Index = () => {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
@@ -72,24 +43,10 @@ const Index = () => {
       };
     }
 
-    const matches = files
-      .map((file) => {
-        const snippet = findBestSnippet(query, file.textContent || '');
-        if (!snippet) return undefined;
-
-        const queryWords = normalizeText(query)
-          .split(' ')
-          .filter((word) => word.length > 2);
-        const snippetWords = new Set(normalizeText(snippet).split(' '));
-        const overlap = queryWords.filter((word) => snippetWords.has(word)).length;
-        const score = overlap / Math.max(queryWords.length, 1);
-
-        return { file, snippet, score };
-      })
-      .filter((match): match is { file: UploadedFile; snippet: string; score: number } => Boolean(match))
-      .sort((a, b) => b.score - a.score);
-
-    const bestMatch = matches[0];
+    const [bestMatch] = search(
+      query,
+      files.map((file) => ({ name: file.name, text: file.textContent || '' })),
+    );
 
     if (!bestMatch) {
       return {
@@ -98,16 +55,17 @@ const Index = () => {
       };
     }
 
-    const trimmedSnippet = bestMatch.snippet.length > 220
-      ? `${bestMatch.snippet.slice(0, 220)}...`
-      : bestMatch.snippet;
+    const trimmedSnippet = bestMatch.text.length > 280
+      ? `${bestMatch.text.slice(0, 280)}...`
+      : bestMatch.text;
 
     return {
-      answer: `According to ${bestMatch.file.name}, ${trimmedSnippet}`,
+      answer: `According to ${bestMatch.docName}, ${trimmedSnippet}`,
       ragResult: {
         snippet: trimmedSnippet,
-        fileName: bestMatch.file.name,
-        score: Math.min(0.99, 0.7 + bestMatch.score * 0.25),
+        fileName: bestMatch.docName,
+        // Share of the question's key terms found in the passage: an honest, explainable number
+        score: bestMatch.coverage,
       },
     };
   };

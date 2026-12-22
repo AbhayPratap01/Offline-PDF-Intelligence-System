@@ -117,7 +117,7 @@ export const ChatInterface = ({ messages, onSendMessage, isProcessing }: ChatInt
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">Source: {message.ragResult.fileName}</span>
                         <span className="px-2 py-1 rounded-full bg-accent/10 text-accent font-medium">
-                          {Math.round(message.ragResult.score * 100)}% match
+                          {Math.round(message.ragResult.score * 100)}% of key terms matched
                         </span>
                       </div>
                       <div className="p-2 rounded bg-muted/50 text-xs text-muted-foreground">

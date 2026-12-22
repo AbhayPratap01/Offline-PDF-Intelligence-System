@@ -181,7 +181,7 @@ export const FileUploadZone = ({ onFilesUploaded, uploadedFiles, onRemoveFile }:
           multiple
           onChange={handleFileInput}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-          accept=".pdf,.doc,.docx,.txt,image/*,audio/*"
+          accept=".pdf,.txt,.md,.csv,.json"
         />
         
         <div className="flex flex-col items-center gap-4 pointer-events-none">
@@ -197,7 +197,7 @@ export const FileUploadZone = ({ onFilesUploaded, uploadedFiles, onRemoveFile }:
               Drop files here or click to browse
             </p>
             <p className="text-sm text-muted-foreground">
-              Supports PDF, DOC, images, and audio files
+              Supports PDF, TXT, Markdown, CSV and JSON files
             </p>
           </div>
         </div>
