@@ -69,3 +69,7 @@ There are 12 tests. They cover ranking, page numbers, several documents, Hindi t
 ## Background
 
 This project began as Sankalan, my team's entry in Smart India Hackathon 2025, where we reached the national finals as a team of four. The first interface was generated with Lovable. In December 2026, I rebuilt it with an AI coding assistant, which wrote most of the new code: page numbers, highlighting, real offline support, the security policy and the tests.
+
+## License
+
+[MIT](LICENSE)
