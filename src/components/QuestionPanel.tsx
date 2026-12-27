@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { search, type SearchIndex } from "../lib/retrieval";
+import { search, tokenize, type SearchIndex } from "../lib/retrieval";
 import { ResultCard } from "./ResultCard";
 
 interface Props {
@@ -54,8 +54,17 @@ export function QuestionPanel({ index, hasDocuments }: Props) {
 
         {question && hasDocuments && results.length === 0 && (
           <p>
-            Nothing in your documents matches <strong>“{question}”</strong>. Try words that the
-            document itself would use.
+            {tokenize(question).length === 0 ? (
+              <>
+                <strong>“{question}”</strong> has no key word to search for. Add the topic, such as
+                “why was the project delayed”.
+              </>
+            ) : (
+              <>
+                Nothing in your documents matches <strong>“{question}”</strong>. Try words that the
+                document itself would use.
+              </>
+            )}
           </p>
         )}
 
