@@ -1,14 +1,16 @@
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App.tsx";
+import { registerSW } from "virtual:pwa-register";
+import App from "./App";
 import "./index.css";
 
-// Register service worker for PWA functionality
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Service worker registration failed
-    });
-  });
-}
+registerSW({ immediate: true });
 
-createRoot(document.getElementById("root")!).render(<App />);
+// Remove the cache of the first version of this app.
+if ("caches" in window) void caches.delete("sankalan-v1");
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);

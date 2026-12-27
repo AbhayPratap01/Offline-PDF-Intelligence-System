@@ -1,51 +1,71 @@
-# Sankalan: Offline PDF Intelligence System
+# Offline PDF Query
 
-**Ask questions about your documents, privately, even with no internet connection.** Sankalan extracts text from PDFs and text files **entirely in the browser**, ranks passages with **BM25** and answers with the most relevant passage, citing its source. No document ever leaves your device, and no external AI API is called.
+[![CI](https://github.com/AbhayPratap01/Offline-PDF-Intelligence-System/actions/workflows/ci.yml/badge.svg)](https://github.com/AbhayPratap01/Offline-PDF-Intelligence-System/actions/workflows/ci.yml)
 
-**Live demo:** https://offline-pdf-intelligence-system.vercel.app
+Ask a question about your PDFs and get the exact passage, with its file name and page number. Everything runs in the browser: there is no server, no account and no AI service, and it works without internet.
 
-![Sankalan upload screen](public/screenshot.png)
+**[Try the live demo](https://offline-pdf-intelligence-system.vercel.app)**. It includes a sample PDF.
 
-## Features
-- **Private by design:** parsing, indexing and search all run client-side, with no backend and no API keys.
-- **Works offline:** a service worker caches the app, and an online/offline banner shows the connection status.
-- **PDF + text ingestion:** PDF.js (in a Web Worker) extracts text page by page. TXT, Markdown, CSV and JSON are also supported.
-- **BM25 retrieval across all uploaded files:** documents are split into passages of a few sentences, scored with Okapi BM25 (IDF-weighted, length-normalised) and stripped of stop-words.
-- **Cited, explainable answers:** every answer names its source file, shows the passage, and reports what share of the question's key terms it matched.
-- **Voice input:** ask questions using the Web Speech API, where the browser supports it.
-- **Polished UI:** React + TypeScript + Tailwind CSS + shadcn/ui, with tabs for Upload, Ask, Documents and a demo bot.
+![A question answered from a sample PDF while offline](docs/screenshot.png)
+
+## What it does
+
+- Reads PDF, TXT, MD, CSV and JSON files on your device
+- Searches all open documents together and shows the three best passages
+- Highlights the words that matched, so you can see why a passage was chosen
+- Works offline after the first visit, and can be installed as an app
 
 ## How it works
+
+```mermaid
+flowchart LR
+    F[Your file] --> P[PDF.js<br/>text of each page]
+    P --> S[Short passages<br/>cut at sentence ends]
+    S --> I[Word index]
+    Q[Your question] --> B[BM25 ranking]
+    I --> B
+    B --> R[Passages with<br/>file and page]
 ```
-File ──▶ PDF.js text extraction (Web Worker) ──▶ passages (≈1–3 sentences)
-                                                    │
-Question ──▶ tokenise + stop-word removal ──▶ BM25 ranking over all passages ──▶ top passage + source + term coverage
-```
-The retrieval code is in [`src/lib/retrieval.ts`](src/lib/retrieval.ts): about 100 lines with no dependencies.
 
-**Why BM25 rather than embeddings?** It needs no model download, runs instantly on any device, works offline from the first visit and its results are explainable. Adding local embeddings (e.g. transformers.js) for hybrid search is the next step.
+The search is about 100 lines with no libraries, in [`src/lib/retrieval.ts`](src/lib/retrieval.ts). BM25 is the ranking method behind many search engines: rare words count more than common ones, repeated words help less each time, and long passages get no unfair advantage.
 
-## Tech stack
-| Area | Tools |
-| --- | --- |
-| UI | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui (Radix), lucide-react |
-| Documents | pdfjs-dist (Web Worker) |
-| Search | Custom BM25 implementation |
-| Offline | Service worker, `navigator.onLine` status |
-| Hosting | Vercel |
+## Decisions and trade-offs
 
-## Run locally
+**Showing passages instead of writing answers.** A language model could write a smoother answer, but it could also make one up. Here you always see the original text and can check the page.
+
+**BM25 instead of embeddings.** It needs no model download, works on any device and can explain each result. The cost is that it matches words, not meaning: a question about "salary" will not find "pay".
+
+**Privacy that the browser enforces.** A [Content Security Policy](vercel.json) blocks connections to any other server. Even a bug or a harmful library could not upload your file with a normal web request.
+
+**Offline from the first visit.** A service worker stores the whole app at once, including the PDF reader, not only the parts you have already used.
+
+## Run it
+
+You need Node.js 22.12 or later.
+
 ```bash
 git clone https://github.com/AbhayPratap01/Offline-PDF-Intelligence-System.git
 cd Offline-PDF-Intelligence-System
 npm install
-npm run dev      # http://localhost:8080 (or the port Vite prints)
-npm run build    # production build in dist/
+npm run dev
 ```
 
-## Roadmap
-- Hybrid search: BM25 plus local embeddings (transformers.js) with reciprocal-rank fusion
-- On-device answer generation with a small local LLM (WebLLM)
-- Persist the document index in IndexedDB between visits
-- Highlight the retrieved passage in a PDF viewer
-- OCR for scanned PDFs (tesseract.js)
+Offline mode works in the production build: `npm run build`, then `npm run preview`.
+
+## Tests
+
+```bash
+npm run check   # lint, tests, types and build
+```
+
+There are 12 tests. They cover ranking, page numbers, several documents, Hindi text, documents of 1,000 pages, and reading a real PDF.
+
+## Limits
+
+- Scanned PDFs are images, so no text can be read from them. The app tells you when this happens.
+- Languages written without spaces between words, such as Chinese, are not supported well.
+- Documents are kept only until you close or reload the page.
+
+## Background
+
+This project began as Sankalan, my team's entry in Smart India Hackathon 2025, where we reached the national finals as a team of four. The first interface was generated with Lovable. In December 2026, I rebuilt it with an AI coding assistant, which wrote most of the new code: page numbers, highlighting, real offline support, the security policy and the tests.

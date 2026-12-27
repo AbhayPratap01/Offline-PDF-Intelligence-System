@@ -1,92 +1,151 @@
 /**
- * Client-side lexical retrieval with BM25.
+ * Finds the passages that best answer a question, using BM25.
  *
- * Documents are split into sentence-sized passages, and each passage is ranked against the
- * query with Okapi BM25. That rewards rare, informative terms and normalises for passage
- * length. Everything runs in the browser, so no document text ever leaves the device.
+ * BM25 is the ranking method behind many search engines. Rare words count more than common
+ * ones, repeated words help less each time, and long passages get no unfair advantage.
  */
 
-export interface SourceDocument {
-  name: string;
+export interface Page {
+  number: number;
   text: string;
+}
+
+export interface Document {
+  id: string;
+  name: string;
+  pages: Page[];
 }
 
 export interface Passage {
-  docName: string;
+  documentId: string;
+  documentName: string;
+  page: number;
   text: string;
-  tokens: string[];
 }
 
-export interface SearchHit {
-  docName: string;
-  text: string;
-  /** Raw BM25 score (unbounded). */
+export interface SearchResult extends Passage {
   score: number;
-  /** Share of distinct query terms found in the passage, 0–1. Easy to show to users. */
-  coverage: number;
+  /** Question words found in this passage, and all the words that were searched for. */
+  matched: string[];
+  terms: string[];
 }
+
+interface IndexedPassage {
+  passage: Passage;
+  length: number;
+  counts: Map<string, number>;
+}
+
+export interface SearchIndex {
+  passages: IndexedPassage[];
+  averageLength: number;
+  /** In how many passages each word appears. */
+  frequency: Map<string, number>;
+}
+
+const MAX_PASSAGE_LENGTH = 450;
+
+// Standard BM25 settings: how quickly repeats stop helping, and how much length matters.
+const K1 = 1.5;
+const B = 0.75;
 
 const STOP_WORDS = new Set(
-  "a an and are as at be but by for from has have how i if in into is it its of on or so that the their then there these this to was were what when where which who why will with you your does do did can".split(" "),
+  ("a about an and any are as at be been but by can could did do does for from had has have how i if in " +
+    "into is it its me my of on or our shall should so tell than that the their them then there these " +
+    "they this those to was we were what when where which who whom whose why will with would you your").split(
+    " "
+  )
 );
 
-export function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .split(/\s+/)
-    .filter((t) => t.length > 1 && !STOP_WORDS.has(t));
+/** Joins simple plurals, so that "fines" also finds "fine". */
+export function normalizeWord(word: string): string {
+  const lower = word.toLowerCase();
+  if (lower.length > 4 && lower.endsWith("ies")) return `${lower.slice(0, -3)}y`;
+  if (lower.length > 3 && lower.endsWith("s") && !/(ss|us|is)$/.test(lower)) return lower.slice(0, -1);
+  return lower;
 }
 
-/** Splits text into passages of roughly one to three sentences. */
-export function splitPassages(doc: SourceDocument, maxChars = 400): Passage[] {
-  const sentences = doc.text
-    .replace(/\s+/g, " ")
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+export function tokenize(text: string): string[] {
+  return (text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+    .filter((word) => !STOP_WORDS.has(word.toLowerCase()))
+    .map(normalizeWord);
+}
 
-  const passages: Passage[] = [];
+/** Splits a page at sentence ends into passages that are short enough to read at a glance. */
+export function splitPassages(text: string): string[] {
+  const sentences = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .flatMap(splitLongSentence);
+
+  const passages: string[] = [];
   let current = "";
+
   for (const sentence of sentences) {
-    if (current && current.length + sentence.length > maxChars) {
-      passages.push({ docName: doc.name, text: current, tokens: tokenize(current) });
+    if (current && current.length + sentence.length > MAX_PASSAGE_LENGTH) {
+      passages.push(current);
       current = "";
     }
     current = current ? `${current} ${sentence}` : sentence;
   }
-  if (current) passages.push({ docName: doc.name, text: current, tokens: tokenize(current) });
-  return passages.filter((p) => p.tokens.length > 0);
+  if (current) passages.push(current);
+
+  return passages;
 }
 
-export function search(query: string, docs: SourceDocument[], limit = 3, k1 = 1.5, b = 0.75): SearchHit[] {
-  const queryTerms = [...new Set(tokenize(query))];
-  const passages = docs.flatMap((d) => splitPassages(d));
-  if (queryTerms.length === 0 || passages.length === 0) return [];
+/** Tables and lists may have no full stops, so very long text is cut between words. */
+function splitLongSentence(sentence: string): string[] {
+  return sentence.match(new RegExp(`.{1,${MAX_PASSAGE_LENGTH}}(?:\\s|$)|\\S+`, "gu")) ?? [];
+}
 
-  const avgLength = passages.reduce((sum, p) => sum + p.tokens.length, 0) / passages.length;
-  const docFreq = new Map<string, number>();
-  for (const term of queryTerms) {
-    docFreq.set(term, passages.filter((p) => p.tokens.includes(term)).length);
-  }
+/** Does the slow work once, so that each question is answered quickly. */
+export function buildIndex(documents: Document[]): SearchIndex {
+  const passages: IndexedPassage[] = [];
+  const frequency = new Map<string, number>();
 
-  const hits: SearchHit[] = [];
-  for (const p of passages) {
-    const tf = new Map<string, number>();
-    for (const t of p.tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+  for (const { id, name, pages } of documents) {
+    for (const page of pages) {
+      for (const text of splitPassages(page.text)) {
+        const words = tokenize(text);
+        if (words.length === 0) continue;
 
-    let score = 0;
-    let matched = 0;
-    for (const term of queryTerms) {
-      const f = tf.get(term) ?? 0;
-      if (!f) continue;
-      matched += 1;
-      const n = docFreq.get(term) ?? 0;
-      const idf = Math.log(1 + (passages.length - n + 0.5) / (n + 0.5));
-      score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * p.tokens.length) / avgLength)));
+        const counts = new Map<string, number>();
+        for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+        for (const word of counts.keys()) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+
+        passages.push({
+          passage: { documentId: id, documentName: name, page: page.number, text: text.trim() },
+          length: words.length,
+          counts,
+        });
+      }
     }
-    if (score > 0) hits.push({ docName: p.docName, text: p.text, score, coverage: matched / queryTerms.length });
   }
 
-  return hits.sort((x, y) => y.score - x.score).slice(0, limit);
+  const totalLength = passages.reduce((sum, { length }) => sum + length, 0);
+  return { passages, frequency, averageLength: totalLength / (passages.length || 1) };
+}
+
+export function search(index: SearchIndex, question: string, limit = 3): SearchResult[] {
+  const terms = [...new Set(tokenize(question))];
+  const total = index.passages.length;
+
+  return index.passages
+    .map(({ passage, length, counts }) => {
+      const matched = terms.filter((term) => counts.has(term));
+      const lengthPenalty = 1 - B + (B * length) / index.averageLength;
+
+      const score = matched.reduce((sum, term) => {
+        const count = counts.get(term) ?? 0;
+        const containing = index.frequency.get(term) ?? 0;
+        const rarity = Math.log(1 + (total - containing + 0.5) / (containing + 0.5));
+        return sum + (rarity * count * (K1 + 1)) / (count + K1 * lengthPenalty);
+      }, 0);
+
+      return { ...passage, score, matched, terms };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }
